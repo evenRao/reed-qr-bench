@@ -217,7 +217,9 @@ def verify_directory(output, version):
         if metadata["License-Expression"] != "MIT":
             raise ValueError("Tools wheel must declare the MIT license")
         license_path = f"reed_qr_tools-{version}.dist-info/licenses/LICENSE"
-        if wheel.read(license_path) != (ROOT / "packages/reed-qr-tools/LICENSE").read_bytes():
+        bundled_license = wheel.read(license_path).replace(b"\r\n", b"\n")
+        source_license = (ROOT / "packages/reed-qr-tools/LICENSE").read_bytes()
+        if bundled_license != source_license.replace(b"\r\n", b"\n"):
             raise ValueError("Tools wheel license differs from the project license")
     with tarfile.open(output / f"reed_qr_tools-{version}.tar.gz") as archive:
         names = set(archive.getnames())
