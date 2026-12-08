@@ -202,7 +202,7 @@ jobs:
         run: |
           uv venv .cache/wheel-check --python 3.14
           if ($LASTEXITCODE -ne 0) { throw 'Could not create the artifact test environment.' }
-          $wheel = Get-ChildItem -LiteralPath dist -Filter '*.whl'
+          $wheel = Get-ChildItem -LiteralPath dist -Filter 'reed_qr_tools-*.whl' -File
           if ($wheel.Count -ne 1) { throw 'Expected one tools wheel.' }
           uv pip install --python .cache/wheel-check/Scripts/python.exe --require-hashes -r dist/requirements-runtime.txt
           if ($LASTEXITCODE -ne 0) { throw 'Locked runtime installation failed.' }
