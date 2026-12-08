@@ -4,7 +4,7 @@ A provider-neutral plugin a host application embeds. It depends only on REED QR,
 uses its public APIs, and keeps provider credentials, media ownership, and scoring
 outside the plugin.
 
-Version 0.2 adds observable frame completions and optional model-facing encoding.
+Supports image decoding, observable frame completions, and optional model-facing encoding.
 
 ```python
 from reed_qr_tools import QRTools

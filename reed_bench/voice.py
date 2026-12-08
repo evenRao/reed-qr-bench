@@ -10,10 +10,13 @@ from urllib.parse import urlsplit
 
 from livekit import api
 
+from . import state_directory
+
 
 class VoiceHost:
-    def __init__(self, root, host_url, host_token):
+    def __init__(self, root, host_url, host_token, *, state=None):
         self.root, self.host_url, self.host_token = root, host_url, host_token
+        self.state = state or state_directory(root)
         self.process = None
         self.client = None
         self.room = None
@@ -37,9 +40,9 @@ class VoiceHost:
             url, os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"]
         )
         self.room = room
-        logs = self.root / ".cache/bench-v2"
-        logs.mkdir(parents=True, exist_ok=True)
-        self.log = (logs / "voice.stderr.log").open("wb")
+        self.state.mkdir(parents=True, exist_ok=True)
+        log_path = self.state / "voice.stderr.log"
+        self.log = log_path.open("wb")
         env = os.environ.copy()
         env.update(
             REED_BENCH_HOST=self.host_url, REED_BENCH_TOKEN=self.host_token, REED_BENCH_AGENT=name
@@ -64,10 +67,7 @@ class VoiceHost:
                     if line.strip() == b"REED_BENCH_VOICE_READY":
                         break
                 else:
-                    raise ValueError(
-                        "Voice worker exited before registering; "
-                        "inspect .cache/bench-v2/voice.stderr.log"
-                    )
+                    raise ValueError(f"Voice worker exited before registering. Inspect {log_path}")
 
             async def drain():
                 while await self.process.stdout.readline():

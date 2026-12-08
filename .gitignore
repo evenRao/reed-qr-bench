@@ -5,6 +5,7 @@
 !.env.example
 /.pytest_cache/
 /.ruff_cache/
+/.mypy_cache/
 **/__pycache__/
 *.py[cod]
 /web/node_modules/
@@ -13,8 +14,11 @@
 /reports/
 *.tsbuildinfo
 .coverage
+.coverage.*
 htmlcov/
 coverage/
 *.log
+*.tmp
+*.bak
 .DS_Store
 Thumbs.db

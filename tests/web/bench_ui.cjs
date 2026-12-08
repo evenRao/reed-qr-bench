@@ -122,6 +122,59 @@ execFileSync(path.join(root, ".venv/Scripts/python.exe"), [
       path: path.join(outputDir, "bench-v2-reports.png"),
       fullPage: true,
     });
+    await page
+      .getByLabel("Compare with", { exact: true })
+      .selectOption(started1);
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.getByRole("button", { name: "Delete run", exact: true }).click();
+    assert.equal(
+      (await page.request.get(`${origin}/api/runs/${experimentRun}`)).status(),
+      200,
+    );
+    const deletion = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(`/api/runs/${experimentRun}`) &&
+        r.request().method() === "DELETE",
+    );
+    page.once("dialog", (dialog) => {
+      assert.match(dialog.message(), /saved evidence/);
+      return dialog.accept();
+    });
+    await page.getByRole("button", { name: "Delete run", exact: true }).click();
+    assert.equal((await deletion).status(), 200);
+    await page
+      .getByRole("status")
+      .filter({ hasText: "were deleted" })
+      .waitFor();
+    assert.equal(
+      await page.getByLabel("Run", { exact: true }).inputValue(),
+      "",
+    );
+    assert.equal(
+      await page.getByLabel("Compare with", { exact: true }).inputValue(),
+      started1,
+    );
+    assert.equal(
+      await page.locator(`option[value="${experimentRun}"]`).count(),
+      0,
+    );
+    assert.equal(
+      (await page.request.get(`${origin}/api/runs/${experimentRun}`)).status(),
+      400,
+    );
+    assert.equal(
+      (await page.request.get(`${origin}/api/runs/${started1}`)).status(),
+      200,
+    );
+    await page.reload();
+    await page.getByLabel("Run", { exact: true }).selectOption(started2);
+    await page
+      .getByRole("button", { name: "Delete run", exact: true })
+      .waitFor();
+    assert.equal(
+      await page.locator(`option[value="${experimentRun}"]`).count(),
+      0,
+    );
     await page.getByRole("link", { name: "Test bench", exact: true }).click();
     if (runRtc) {
       await page
@@ -242,7 +295,7 @@ execFileSync(path.join(root, ".venv/Scripts/python.exe"), [
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("dialog").count(), 0);
     console.log(
-      "Verified image decode, encoding, controlled experiment, report details/export, modal keyboard handling, and mobile layout.",
+      "Verified image decode, encoding, controlled experiment, report details/export/deletion, modal keyboard handling, and mobile layout.",
     );
     console.log(
       runRtc

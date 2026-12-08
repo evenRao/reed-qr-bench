@@ -1,4 +1,4 @@
-"""Build a portable application ZIP, tools distributions, SBOMs, and checksums."""
+"""Build source archives or a portable application release with verified artifacts."""
 
 import argparse
 import email.parser
@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -44,28 +45,75 @@ SOURCE_DIRS = (
     "web/src",
     "web/dist",
 )
-EXCLUDED_PARTS = {"__pycache__", "node_modules", ".venv", ".cache", ".git"}
+EXCLUDED_PARTS = {
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    ".cache",
+    ".git",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+}
 
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def application_files(root):
-    if not (root / "web/dist/index.html").is_file():
+def regular_files(path):
+    if path.name in EXCLUDED_PARTS:
+        return
+    metadata = path.lstat()
+    if path.is_symlink() or getattr(metadata, "st_file_attributes", 0) & getattr(
+        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400
+    ):
+        raise ValueError(f"Release inputs cannot contain linked files or directories: {path}")
+    if path.is_dir():
+        for child in path.iterdir():
+            yield from regular_files(child)
+    elif path.is_file():
+        yield path
+
+
+def application_files(root, *, include_built_ui=True):
+    if include_built_ui and not (root / "web/dist/index.html").is_file():
         raise ValueError("Build the browser UI before assembling a release")
     paths = {root / name for name in ROOT_FILES}
     for directory in SOURCE_DIRS:
-        paths.update(path for path in (root / directory).rglob("*") if path.is_file())
+        if directory == "web/dist" and not include_built_ui:
+            continue
+        if (root / directory).exists():
+            paths.update(regular_files(root / directory))
     for path in sorted(paths):
         relative = path.relative_to(root)
-        if EXCLUDED_PARTS.intersection(relative.parts) or path.suffix in {".pyc", ".pyo"}:
+        if EXCLUDED_PARTS.intersection(relative.parts) or path.suffix in {
+            ".pyc",
+            ".pyo",
+            ".log",
+            ".tmp",
+            ".bak",
+        }:
+            continue
+        if path.name in {".DS_Store", "Thumbs.db"}:
             continue
         if path.name.startswith(".env") and relative.as_posix() != ".env.example":
             continue
         if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
             raise ValueError(f"Release inputs must be regular project files: {relative}")
         yield relative.as_posix(), path.read_bytes()
+
+
+def source_bundle(root, output, version):
+    inputs = dict(application_files(root, include_built_ui=False))
+    target = output / f"reed-qr-bench-{version}-source.zip"
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(inputs.items()):
+            entry = zipfile.ZipInfo(f"reed-qr-bench-{version}/{name}", (1980, 1, 1, 0, 0, 0))
+            entry.external_attr = 0o100644 << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, data)
+    return target
 
 
 def bundle(root, output, version, artifacts, commit=None):
@@ -115,6 +163,8 @@ def verify(path):
 
 def verify_directory(output, version):
     expected = {
+        f"reed_qr_bench-{version}-py3-none-any.whl",
+        f"reed_qr_bench-{version}.tar.gz",
         f"reed_qr_tools-{version}-py3-none-any.whl",
         f"reed_qr_tools-{version}.tar.gz",
         f"reed-qr-bench-{version}-windows.zip",
@@ -147,6 +197,18 @@ def verify_directory(output, version):
     for name in expected - {f"reed-qr-bench-{version}-windows.zip"}:
         if manifest["files"].get("release/" + name) != checksums[name]:
             raise ValueError(f"Bundled and downloadable artifacts differ: {name}")
+    with zipfile.ZipFile(output / f"reed_qr_bench-{version}-py3-none-any.whl") as wheel:
+        info = f"reed_qr_bench-{version}.dist-info"
+        metadata = email.parser.Parser().parsestr(wheel.read(f"{info}/METADATA").decode())
+        if metadata["Name"] != "reed-qr-bench" or metadata["Version"] != version:
+            raise ValueError("Bench wheel metadata differs from VERSION")
+        entry_points = wheel.read(f"{info}/entry_points.txt").decode()
+        if "reed-qr-bench = reed_bench.__main__:launch" not in entry_points:
+            raise ValueError("Bench wheel is missing its launcher")
+        data = "reed_bench/_data/"
+        for name in ("VERSION", "web/dist/index.html", "assets/corpora/zxing-subset.zip"):
+            if digest(wheel.read(data + name)) != manifest["files"][name]:
+                raise ValueError(f"Bench wheel resource differs from release: {name}")
     with zipfile.ZipFile(output / f"reed_qr_tools-{version}-py3-none-any.whl") as wheel:
         metadata_path = f"reed_qr_tools-{version}.dist-info/METADATA"
         metadata = email.parser.Parser().parsestr(wheel.read(metadata_path).decode())
@@ -177,6 +239,9 @@ def run(program, *args, stdout=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--source-only", action="store_true", help="Package upload-ready source without local data"
+    )
     parser.add_argument("--verify", type=Path, help="Verify an existing ZIP without building")
     parser.add_argument("--verify-directory", type=Path, help="Verify a complete release directory")
     args = parser.parse_args()
@@ -195,9 +260,15 @@ def main():
     if output.exists() and any(output.iterdir()):
         parser.error("Choose an empty output directory to avoid mixing release versions")
     output.mkdir(parents=True, exist_ok=True)
+    if args.source_only:
+        archive = source_bundle(ROOT, output, version)
+        print(f"Built source archive: {archive}")
+        print(f"SHA256: {digest(archive.read_bytes())}")
+        return
     # Validate the application inputs before downloading or building dependencies.
     list(application_files(ROOT))
     run("uv", "build", "--wheel", "--sdist", "--out-dir", output, "packages/reed-qr-tools")
+    run("uv", "build", "--out-dir", output)
     requirements = output / "requirements-runtime.txt"
     run(
         "uv",
@@ -235,6 +306,8 @@ def main():
             "npm", "--prefix", "web", "sbom", "--omit=dev", "--sbom-format=cyclonedx", stdout=stream
         )
     artifacts = [
+        output / f"reed_qr_bench-{version}-py3-none-any.whl",
+        output / f"reed_qr_bench-{version}.tar.gz",
         output / f"reed_qr_tools-{version}-py3-none-any.whl",
         output / f"reed_qr_tools-{version}.tar.gz",
         requirements,

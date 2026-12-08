@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import stat
 import time
@@ -133,6 +134,34 @@ class Store:
             run["error"] = "The host ended before this run reached a terminal state"
             self.save(run)
 
+    def delete(self, identifier):
+        run = self.get(identifier)
+        if run["status"] in ("queued", "running", "cancelling", "finalizing"):
+            raise ValueError("Stop or finish the run before deleting it")
+        directory = self.directory(identifier)
+        # Validate the entire tree before removing anything; never follow links.
+        list(self._evidence_files(directory))
+        export_root = self.root / "exports"
+        cached_exports = []
+        if export_root.exists():
+            if self._contained_path(export_root, self.root) != export_root:
+                raise ValueError("Export directory must not be linked")
+            for path in export_root.glob(f"{identifier}-*.zip"):
+                if self._contained_path(path, export_root) != path:
+                    raise ValueError("Export files must not be linked")
+                cached_exports.append(path)
+        try:
+            for path in cached_exports:
+                path.unlink()
+            shutil.rmtree(directory)
+        except OSError as error:
+            raise ValueError(
+                "Could not delete run evidence; close open evidence files and retry"
+            ) from error
+        self.exports = [path for path in self.exports if path not in cached_exports]
+        self.db.execute("DELETE FROM runs WHERE id=?", (identifier,))
+        self.db.commit()
+
     def evidence_zip(self, identifier):
         return self.evidence_path(identifier).read_bytes()
 
@@ -151,7 +180,7 @@ class Store:
         if export_root != self.root / "exports":
             raise ValueError("Export directory must not be linked")
         export_root.mkdir(exist_ok=True)
-        target = export_root / (secrets.token_hex(16) + ".zip")
+        target = export_root / (identifier + "-" + secrets.token_hex(16) + ".zip")
         destination = target.open("xb")
         try:
             with destination, zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as bundle:

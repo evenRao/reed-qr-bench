@@ -34,9 +34,61 @@ jobs:
       security-events: write
     uses: ./.github/workflows/ci.yml
 
+  livekit-macos:
+    name: Build LiveKit / macOS ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: amd64
+          - os: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: livekit/livekit
+          ref: e5655ac20267fa5005dccaf3f0e3bfc3ea688c07 # v1.13.10
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version: "1.27.1"
+          cache: false
+      - name: Build and test the pinned server
+        shell: bash
+        env:
+          # LiveKit's macOS CPU metrics require the native Mach headers.
+          CGO_ENABLED: "1"
+          LIVEKIT_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(go env GOARCH)" = "$LIVEKIT_ARCH"
+          mkdir -p stage dist
+          go build -mod=readonly -trimpath -o stage/livekit-server ./cmd/server
+          stage/livekit-server --version | grep -F 'livekit-server version 1.13.10'
+          stage/livekit-server --dev --bind 127.0.0.1 >stage/livekit.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          if ! curl --fail --silent --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:7880/; then
+            cat stage/livekit.log
+            exit 1
+          fi
+          cp LICENSE stage/LICENSE
+          printf '%s\n' 'Bench build of LiveKit v1.13.10 for macOS.' \
+            'Source: https://github.com/livekit/livekit/tree/e5655ac20267fa5005dccaf3f0e3bfc3ea688c07' > stage/NOTICE
+          archive="livekit_1.13.10_darwin_${LIVEKIT_ARCH}.tar.gz"
+          tar -czf "dist/$archive" -C stage livekit-server LICENSE NOTICE
+          (cd dist && shasum -a 256 "$archive" > "$archive.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: livekit-macos-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
   publish:
     name: Publish verified release
-    needs: [version, verify]
+    needs: [version, verify, livekit-macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -54,6 +106,16 @@ jobs:
           path: dist
       - name: Verify promoted artifacts
         run: python3 scripts/build-release.py --verify-directory dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: livekit-macos-*
+          path: dist
+          merge-multiple: true
+      - name: Verify macOS LiveKit archives
+        run: |
+          cd dist
+          sha256sum -c livekit_1.13.10_darwin_amd64.tar.gz.sha256
+          sha256sum -c livekit_1.13.10_darwin_arm64.tar.gz.sha256
       - name: Attest the exact release files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

@@ -1,77 +1,52 @@
-# CI and releases
+# Source upload and releases
 
-The delivery target is a Windows application ZIP and the provider-neutral tools
-wheel/source distribution on GitHub Releases. The app serves its interface on
-loopback. Python backend tests also run on Linux and macOS.
+## Prepare source for upload
 
-## Pipeline
+Create an archive from the explicit project-file allowlist:
 
-`ci.yml` runs on pull requests, merge queues, updates to `main` and `release/**`,
-manual dispatch, and tagged release verification. Its required `CI passed` job
-checks all preceding results and fails when a prerequisite fails or is skipped.
+```powershell
+.\.venv\Scripts\python.exe scripts/build-release.py --source-only --output .cache/source-upload
+```
 
-| Gate | Coverage |
-| --- | --- |
-| Source quality | Version consistency, actionlint, Ruff, Python/browser formatting, TypeScript and production UI build |
-| Backend matrix | Python 3.11–3.14 across Ubuntu 24.04/26.04, Windows 2025, macOS 15 Intel/Apple Silicon, and Xcode 27; 24 combinations |
-| Integration | Windows 3.14 with the checksum-verified local LiveKit server, actual RTC workloads, Edge workflows, synthetic camera, and mobile layout |
-| Dependency security | Locked runtime including voice, audited under every supported Python version; npm production/build dependency audit |
-| Code security | CodeQL for Python, JavaScript/TypeScript, and Actions |
-| Packaging | Built UI, tools wheel/sdist, license presence, checksummed ZIP, runtime requirements, two CycloneDX SBOMs, a clean wheel install, and a 12-attempt smoke run from the extracted application |
+Choose an empty output directory. This command does not invoke version control,
+install dependencies, build the UI, or contact publication services. It packages
+source, tests, workflows, lockfiles, docs, licenses, and the public corpus.
+Credentials, reports, uploaded media, caches, repository metadata, dependencies,
+and generated browser/release output are excluded. The command prints the ZIP's
+SHA-256. Extract it and upload the project files, including `.github` and dotfiles.
 
-The SDK uses the pinned PyPI distribution; no sibling checkout or Rust compiler
-is needed. Python 3.15 is excluded by the app's declared dependency range. The
-local RTC launcher and application release remain Windows-specific. Passing
-portable backend tests does not establish camera/RTC support on other platforms.
+## Build an application release
 
-Actions use immutable commit pins. Jobs have read-only repository access except
-CodeQL result uploads and the release publishing job. Pull requests receive no
-provider or publication credentials. Cloud API/voice accuracy and pricing checks
-require separate account validation; CI uses local workloads and controlled responses.
+```powershell
+uv sync --locked --extra voice
+npm --prefix web ci
+npm --prefix web run build
+.\.venv\Scripts\python.exe scripts/version.py --check
+.\.venv\Scripts\python.exe scripts/check-workflows.py
+.\.venv\Scripts\python.exe scripts/build-release.py --output .cache/release-check
+.\.venv\Scripts\python.exe scripts/build-release.py --verify-directory .cache/release-check
+```
 
-CodeQL results upload on branches and pull requests. Tag and merge-queue runs
-analyze the source without uploading a second set of results.
-CodeQL job success means analysis completed; enforce alert severity with the
-repository's code-scanning protection rule as described below.
+The output directory must be empty. The build produces a Windows application ZIP,
+Bench and tools wheels/source distributions, hash-locked runtime requirements,
+Python/browser CycloneDX SBOMs, and `SHA256SUMS`. `release-manifest.json` records
+bundled file hashes. The Bench wheel and source distribution include the built UI.
 
-## Before the first production release
+The application uses the pinned published SDK. No sibling checkout or Rust
+compiler is required. A release ZIP contains its built UI and starts with:
 
-1. Upload the project, including `.github`, `VERSION`, both lockfiles, licenses,
-   and `.env.example`. Keep `.env`, `.venv`, `.cache`, `node_modules`, `reports`, and
-   local `dist` files out of the source upload.
-2. Set the default branch to `main`, or update both branch filters in `ci.yml`.
-   Allow the pinned GitHub/Astral actions. The workflows use GitHub-hosted runners;
-   confirm the six selected images and available Actions minutes for the account.
-3. Enable dependency graph, Dependabot alerts/security updates, secret scanning,
-   and push protection where available. Enable CodeQL advanced setup for these
-   workflows; do not enable a competing default CodeQL setup. Private repositories
-   need a plan that permits CodeQL and artifact attestations for the chosen setup.
-4. Run CI on the uploaded source. Protect `main` with required pull-request review,
-   the `CI passed` status check, resolved conversations, and blocked force pushes.
-   Configure a code-scanning rule requiring CodeQL results and blocking high/critical
-   security alerts. Verify the exact status-check names after the first run.
-5. Create the GitHub environment **`release` before pushing any release tag**.
-   Require a reviewer, disable self-review where available, and restrict deployment
-   to protected `v*` tags. Add a tag ruleset restricting tag creation/update/deletion
-   to maintainers. The workflow references the environment; protection is configured
-   in repository settings, not automatically by the YAML.
-6. Review licenses/SBOMs, the completed CI reports, SDK compatibility, and the
-   known measurement/RTC limits in [verification](verification.md). Run any required
-   paid-provider, microphone, real-camera, or target-machine acceptance checks.
-7. Create a matching version tag from the reviewed `main` revision using your
-   normal release process. Let the release workflow create the GitHub Release.
-   Inspect the uploaded checksums, attestations, installation smoke result, and
-   generated notes before announcing it.
+```powershell
+.\scripts\start-benchmark.ps1 -UseBuiltUI -SetupLiveKit
+```
 
-No long-lived publication secret is required: the publishing job uses its scoped
-`GITHUB_TOKEN` and GitHub OIDC for provenance. Package registry publication or a
-hosted deployment would require a separate destination and configuration.
+The first startup needs network access. Export important evidence before upgrades.
+For rollback, extract a known-good release into a separate directory with its own
+runtime and data; do not overwrite reports created by a newer version.
 
-## Version changes
+## Versioning
 
-`VERSION` is the authoritative stable semantic version. The app reads it for the
-bootstrap API and benchmark environment evidence. The tools package shares the
-same release number. Update all manifests and lockfile metadata together:
+`VERSION` is authoritative for the app and tools package. Update the manifests and
+lockfile metadata together:
 
 ```powershell
 python scripts/version.py --set 0.2.1
@@ -79,49 +54,54 @@ uv lock --check
 python scripts/version.py --check
 ```
 
-The helper updates the app/tools project metadata, tools runtime version, internal
-tools dependency, npm manifests/lockfile, and uv package versions. CI rejects
-drift. A release tag must be exactly `v` plus `VERSION`; mismatched tags fail
-before the full release build.
+Release tags must match `v` plus `VERSION`. The SDK is versioned separately. Change
+its dependency constraints in both project manifests and regenerate `uv.lock`
+when adopting another SDK version. Release checks reject local SDK source paths.
 
-Dependabot checks GitHub Actions, npm, and uv weekly. Patch/minor changes are
-grouped; major upgrades remain separate. The internal tools package is versioned
-by the version helper. Review every update through CI. uv, actionlint, and the
-audit tool also have explicit version pins in workflow/scripts; maintain those
-pins as part of tooling updates.
+## Hosted checks and publication
 
-## Build and inspect locally
+Workflow definitions in `.github/workflows` are authoritative:
 
-```powershell
-uv sync --locked --extra voice
-npm --prefix web ci
-npm --prefix web run build
-uv run --no-sync python scripts/version.py --check
-uv run --no-sync python scripts/check-workflows.py
-uv run --no-sync python scripts/build-release.py
-uv run --no-sync python scripts/build-release.py --verify-directory dist
-```
+| Workflow | Responsibility |
+| --- | --- |
+| `ci.yml` | Formatting, versions, backend matrix, Windows browser/RTC, dependency audits, and packaging checks |
+| `security.yml` | CodeQL analysis for Python, JavaScript/TypeScript, and Actions |
+| `release.yml` | Verify a matching tag, rerun checks, and publish verified artifacts with provenance |
+| `publish-pypi.yml` | Manually publish the wheel and source distribution for Bench and its tools dependency from an existing GitHub release |
 
-Use `--output .cache/release-check` for a separate empty build directory. The ZIP
-contains the built UI and an allowlist of application inputs. Credentials,
-development environments, caches, dependency directories, and repository metadata
-are excluded. `release-manifest.json` records each bundled file's SHA-256.
-`SHA256SUMS` covers every downloadable payload. GitHub provenance attestations
-bind the released files to the workflow and source revision.
+Actions are pinned to commits. Pull requests receive no provider/publication
+credentials. Cloud inference is not part of automated correctness tests.
+Dependabot proposes dependency updates; review them through CI.
 
-Consumers can extract the ZIP and run:
+Before enabling publication:
 
-```powershell
-.\scripts\start-benchmark.ps1 -UseBuiltUI -SetupLiveKit
-```
+1. Configure the default branch to match the workflow branch filters.
+2. Enable dependency alerts, secret scanning/push protection where available, and
+   advanced CodeQL setup. Do not enable a competing default CodeQL setup.
+3. Protect the default branch with review, resolved conversations, required
+   `CI passed` results, and blocked force pushes. Configure code-scanning rules
+   for high/critical alerts; a successful analysis job alone does not enforce them.
+4. Create the `release` environment with required review and protected `v*` tags.
+   Restrict tag creation/update/deletion to maintainers.
+5. Review completed checks, license/SBOM inventories, SDK compatibility, and
+   deployment-specific acceptance results before creating a release tag.
 
-This installs the locked runtime and local LiveKit server; the built UI needs no
-Node.js installation. The first run requires network access. Keep a known-good
-release ZIP and export important evidence before upgrades. To roll back, extract
-that release into a separate directory and use its own environment; do not
-overwrite evidence produced by a newer version.
+Repository settings, runner availability, plan entitlements, and release approval
+must be configured on the hosting service. They are not established by local
+validation. Publication uses the workflow's scoped token and OIDC; no long-lived
+publication secret is required for the configured GitHub Release destination.
 
-References: [GitHub runner images](https://github.com/actions/runner-images),
-[uv Dependabot support](https://docs.astral.sh/uv/guides/integration/dependabot/),
-[secure Actions usage](https://docs.github.com/en/actions/reference/security/secure-use),
-and [artifact attestations](https://docs.github.com/en/actions/concepts/security/artifact-attestations).
+## Publish to PyPI
+
+1. In GitHub, create a `pypi` environment. In PyPI, configure a [Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+   for each project, `reed-qr-tools` and `reed-qr-bench`. Use a pending publisher
+   for a new project or add one to the existing project. Enter the GitHub owner,
+   repository name, `publish-pypi.yml` as the workflow, and `pypi` as the environment.
+2. Push the commit and matching `v<VERSION>` tag. Wait for **Release** to publish
+   the verified GitHub release, including its macOS LiveKit downloads.
+3. In GitHub Actions, manually run **Publish Bench to PyPI** with that tag. It
+   verifies the GitHub release and uploads the tools dependency before Bench. A
+   retry skips files already on PyPI with the same checksum. A different file at
+   the same version requires a new release version.
+4. Verify the public install with `uv tool install reed-qr-bench` and launch it
+   with `reed-qr-bench --setup-livekit`.

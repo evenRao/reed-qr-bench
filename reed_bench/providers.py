@@ -351,20 +351,3 @@ class Provider:
                 responses.append({"functionResponse": function_response})
             contents.append({"role": "user", "parts": responses})
         raise ProviderError("error", "Tool round limit reached")
-
-
-def provider_configuration():
-    return [
-        {
-            "id": name,
-            "label": label,
-            "configured": bool(os.getenv(key)),
-            "model": os.getenv(model, ""),
-            "modes": ["vision", "code", "reed"],
-            "capability_note": "Model/tool availability is checked by the provider on request",
-        }
-        for name, label, key, model in (
-            ("openai", "OpenAI", "OPENAI_API_KEY", "OPENAI_MODEL"),
-            ("gemini", "Gemini", "GEMINI_API_KEY", "GEMINI_MODEL"),
-        )
-    ]

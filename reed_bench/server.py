@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 from dotenv import load_dotenv
 
-from . import __version__
+from . import INSTALLED, ROOT, __version__, state_directory
 from .adapters import provider_metadata, providers
 from .config import AI_MODES, MODES, SUITES
 from .corpus import read_corpus
@@ -20,24 +20,24 @@ from .supervisor import Supervisor
 from .transport import LiveKitService
 from .voice import VoiceHost
 
-ROOT = Path(__file__).resolve().parents[1]
 SUPERVISOR = web.AppKey("supervisor", Supervisor)
 
 
-def create_app(root=ROOT, data_dir=None):
+def create_app(root=ROOT, data_dir=None, *, livekit_executable=None):
     root = Path(root)
-    load_dotenv(root / ".env", override=False)
-    store = Store(data_dir or root / ".cache/bench-v2/runs")
+    state = state_directory(root)
+    load_dotenv((state if INSTALLED and root == ROOT else root) / ".env", override=False)
+    store = Store(data_dir or state / "runs")
     store.recover()
     resources = Resources()
-    service = LiveKitService(root)
+    service = LiveKitService(root, executable=livekit_executable)
     supervisor = Supervisor(root, store, resources, service)
     bundled = root / "assets/corpora/zxing-subset.zip"
     if bundled.exists():
         _, parsed = read_corpus(bundled.read_bytes(), resources)
         supervisor.corpora["zxing-subset"] = parsed
     token = secrets.token_urlsafe(32)
-    supervisor.voice = VoiceHost(root, "", token)
+    supervisor.voice = VoiceHost(root, "", token, state=state)
 
     @web.middleware
     async def guard(request, handler):
@@ -78,7 +78,7 @@ def create_app(root=ROOT, data_dir=None):
                 "Content-Security-Policy": (
                     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                     "img-src 'self' data: blob:; media-src 'self' blob:; "
-                    f"connect-src 'self' ws://127.0.0.1:7880 {cloud_origin} "
+                    f"connect-src 'self' {service.url} {cloud_origin} "
                     "wss://*.livekit.cloud https://*.livekit.cloud; worker-src 'self' blob:; "
                     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
                 ),
@@ -113,7 +113,7 @@ def create_app(root=ROOT, data_dir=None):
                     {"id": k, "name": v["metadata"]["name"], "cases": len(v["items"])}
                     for k, v in supervisor.corpora.items()
                 ],
-                "livekit_installed": (root / ".cache/livekit/1.13.10/livekit-server.exe").exists(),
+                "livekit_installed": service.executable.is_file(),
             }
         )
 
@@ -168,7 +168,7 @@ def create_app(root=ROOT, data_dir=None):
         data = await request.read()
         if not data or len(data) > 64 * 1024 * 1024:
             raise ValueError("Upload a recording no larger than 64 MiB")
-        folder = root / ".cache/bench-v2/uploads"
+        folder = state / "uploads"
         folder.mkdir(parents=True, exist_ok=True)
         identifier = secrets.token_hex(16)
         path = folder / (identifier + ".video")
@@ -223,6 +223,20 @@ def create_app(root=ROOT, data_dir=None):
 
     async def history(request):
         return web.json_response(store.list())
+
+    async def delete_run(request):
+        identifier = request.match_info["id"]
+        async with supervisor.admission:
+            current = supervisor.active and supervisor.active["id"] == identifier
+            if current and supervisor.task and not supervisor.task.done():
+                raise ValueError("Stop or finish the run before deleting it")
+            store.delete(identifier)
+            if current:
+                supervisor.active = None
+                supervisor.live = None
+                supervisor.series = []
+                supervisor.components = {}
+        return web.json_response({"id": identifier, "status": "deleted"})
 
     async def scan(request):
         return web.json_response(await supervisor.scan())
@@ -309,6 +323,7 @@ def create_app(root=ROOT, data_dir=None):
             web.get("/api/corpus-example", corpus_example),
             web.post("/api/voice/scan", scan),
             web.get("/api/runs/{id}", report),
+            web.delete("/api/runs/{id}", delete_run),
             web.get("/api/runs/{id}/artifact/{path:.*}", artifact),
             web.get("/", index),
         ]

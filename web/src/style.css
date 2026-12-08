@@ -147,6 +147,13 @@ button.stop {
   padding: 8px 12px;
   font-size: 0.875rem;
 }
+button.danger {
+  color: var(--danger);
+  border-color: #9b556b;
+}
+button.danger:hover:not(:disabled) {
+  background: #502b3a;
+}
 .app-header {
   min-height: 88px;
   display: flex;

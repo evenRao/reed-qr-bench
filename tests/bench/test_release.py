@@ -99,3 +99,54 @@ def test_release_bundle_excludes_credentials_and_detects_tampering(tmp_path, rel
 def test_release_requires_a_built_browser(tmp_path, release_module):
     with pytest.raises(ValueError, match="Build the browser UI"):
         list(release_module.application_files(tmp_path))
+
+
+def test_source_archive_omits_local_state_and_generated_files(tmp_path, release_module):
+    root = tmp_path / "source"
+    root.mkdir()
+    for name in release_module.ROOT_FILES:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture\n", "utf-8")
+    keep = ["reed_bench/example.py", "tests/example.py", "docs/architecture.md"]
+    omit = [
+        ".env",
+        ".cache/evidence.json",
+        "reports/results.json",
+        "web/dist/index.html",
+        "web/node_modules/package.json",
+        "reed_bench/.env.private",
+        "reed_bench/__pycache__/example.pyc",
+        "docs/.pytest_cache/state",
+        "scripts/build.log",
+    ]
+    for name in keep + omit:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture\n", "utf-8")
+    output = tmp_path / "output"
+    output.mkdir()
+    first = release_module.source_bundle(root, output, "0.2.0")
+    original = first.read_bytes()
+    with zipfile.ZipFile(first) as archive:
+        names = set(archive.namelist())
+    prefix = "reed-qr-bench-0.2.0/"
+    assert {prefix + name for name in keep} <= names
+    assert prefix + ".env.example" in names
+    assert not {prefix + name for name in omit} & names
+    assert release_module.source_bundle(root, output, "0.2.0").read_bytes() == original
+
+
+def test_archive_walk_rejects_linked_directories(tmp_path, release_module):
+    root = tmp_path / "source"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("private fixture", "utf-8")
+    link = root / "linked"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating symlinks requires additional Windows privileges")
+    with pytest.raises(ValueError, match="linked files or directories"):
+        list(release_module.regular_files(root))

@@ -4,9 +4,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
-import math
 import platform
-import statistics
 import time
 from collections import Counter
 from pathlib import Path
@@ -54,12 +52,6 @@ class Trace:
         }
 
 
-def payloads(result):
-    return [
-        item["text"] for item in result.get("detections", []) if isinstance(item.get("text"), str)
-    ]
-
-
 def parse_answer(text):
     """Require a complete machine-readable answer, not a matching URL substring."""
     stripped = text.strip()
@@ -88,49 +80,6 @@ def score(actual, expected):
     if actual and not expected:
         return "false_detection"
     return "incorrect"
-
-
-def percentile(values, fraction):
-    if not values:
-        return None
-    ordered = sorted(values)
-    rank = (len(ordered) - 1) * fraction
-    lo, hi = math.floor(rank), math.ceil(rank)
-    return round(ordered[lo] + (ordered[hi] - ordered[lo]) * (rank - lo), 4)
-
-
-def summarize(attempts):
-    groups = {}
-    for item in attempts:
-        key = (item["implementation"], item.get("model"))
-        groups.setdefault(key, []).append(item)
-    rows = []
-    for (implementation, model), items in groups.items():
-        correct = [item for item in items if item.get("score") == "correct"]
-        latencies = [
-            item.get("time_to_correct_payload_ms") or item["elapsed_ms"] for item in correct
-        ]
-        rows.append(
-            {
-                "implementation": implementation,
-                "model": model,
-                "attempts": len(items),
-                "correct": len(correct),
-                "scored": sum(
-                    i.get("score")
-                    in ("correct", "missed", "incorrect", "false_detection", "invalid_response")
-                    for i in items
-                ),
-                "qr_tool_invocations": sum(i.get("qr_tool_used", False) for i in items),
-                "code_tools_observed": sum(i.get("code_tool_used", False) for i in items),
-                "outcomes": dict(Counter(i.get("score", "unscored") for i in items)),
-                "execution": dict(Counter(i["status"] for i in items)),
-                "median_correct_ms": round(statistics.median(latencies), 4) if latencies else None,
-                "p95_correct_ms": percentile(latencies, 0.95),
-                "latency_scope": "Successful exact answers only; all failures retained in counts",
-            }
-        )
-    return rows
 
 
 def package_info(name):
