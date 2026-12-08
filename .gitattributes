@@ -12,6 +12,7 @@
 *.ts text eol=lf
 *.tsx text eol=lf
 VERSION text eol=lf
+LICENSE text eol=lf
 *.mjs text eol=lf
 .env.example text eol=lf
 *.css text eol=lf
