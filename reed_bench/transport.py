@@ -7,11 +7,13 @@ import os
 import secrets
 import time
 from datetime import timedelta
-from pathlib import Path
 
 from livekit import api, rtc
 from PIL import Image
 from reed_qr import Frame, PixelFormat
+
+from . import state_directory
+from .livekit_install import executable_path
 
 
 def recording_preview(path):
@@ -31,13 +33,20 @@ def recording_preview(path):
 
 
 class LiveKitService:
-    def __init__(self, root):
-        self.root = Path(root)
+    def __init__(self, root, *, executable=None):
+        self.executable = executable or executable_path(root)
+        self.state = state_directory(root)
+        try:
+            self.port = int(os.getenv("REED_BENCH_LIVEKIT_PORT", "7880"))
+        except ValueError as error:
+            raise ValueError("REED_BENCH_LIVEKIT_PORT must be a port number") from error
+        if not 1 <= self.port <= 65533:
+            raise ValueError("REED_BENCH_LIVEKIT_PORT must be between 1 and 65533")
         self.process = None
         self.log = None
         self.key = "bench-" + secrets.token_hex(8)
         self.secret = secrets.token_urlsafe(36)
-        self.url = "ws://127.0.0.1:7880"
+        self.url = f"ws://127.0.0.1:{self.port}"
         self.lock = asyncio.Lock()
 
     async def start(self):
@@ -45,33 +54,32 @@ class LiveKitService:
             if self.process and self.process.returncode is None:
                 return
             try:
-                _, writer = await asyncio.open_connection("127.0.0.1", 7880)
+                _, writer = await asyncio.open_connection("127.0.0.1", self.port)
             except OSError:
                 pass
             else:
                 writer.close()
                 await writer.wait_closed()
                 raise ValueError(
-                    "Port 7880 is occupied. Stop that LiveKit service before starting Bench."
+                    f"LiveKit port {self.port} is occupied. Set REED_BENCH_LIVEKIT_PORT "
+                    "to a free port before starting another Bench instance."
                 )
-            executable = self.root / ".cache/livekit/1.13.10/livekit-server.exe"
-            if not executable.exists():
-                raise ValueError(
-                    "Install the pinned LiveKit service with scripts/setup-livekit-demo.ps1"
-                )
-            logs = self.root / ".cache/bench-v2"
-            logs.mkdir(parents=True, exist_ok=True)
-            self.log = (logs / "livekit.log").open("ab")
+            if not self.executable.is_file():
+                raise ValueError("Restart Bench with --setup-livekit to install the local server")
+            self.state.mkdir(parents=True, exist_ok=True)
+            log_path = self.state / "livekit.log"
+            self.log = log_path.open("ab")
             # Secret configuration travels only in the owned child's environment.
             env = os.environ.copy()
             env["LIVEKIT_CONFIG"] = (
-                "port: 7880\nbind_addresses: [127.0.0.1]\n"
-                "rtc:\n  tcp_port: 7881\n  udp_port: 7882\n  use_external_ip: false\n"
+                f"port: {self.port}\nbind_addresses: [127.0.0.1]\n"
+                f"rtc:\n  tcp_port: {self.port + 1}\n  udp_port: {self.port + 2}\n"
+                "  use_external_ip: false\n"
                 f"keys:\n  {self.key}: {self.secret}\n"
                 "logging:\n  level: warn\n"
             )
             self.process = await asyncio.create_subprocess_exec(
-                str(executable),
+                str(self.executable),
                 "--node-ip",
                 "127.0.0.1",
                 env=env,
@@ -81,11 +89,9 @@ class LiveKitService:
             try:
                 for _ in range(100):
                     if self.process.returncode is not None:
-                        raise ValueError(
-                            "LiveKit failed to start; inspect .cache/bench-v2/livekit.log"
-                        )
+                        raise ValueError(f"LiveKit failed to start. Inspect {log_path}")
                     try:
-                        _, writer = await asyncio.open_connection("127.0.0.1", 7880)
+                        _, writer = await asyncio.open_connection("127.0.0.1", self.port)
                         writer.close()
                         await writer.wait_closed()
                         return

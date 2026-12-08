@@ -59,11 +59,18 @@ function App() {
     }),
     [keyNotice, setKeyNotice] = useState("");
   const [expectedText, setExpectedText] = useState("");
-  async function api(path: string, body?: unknown) {
+  const [deletingRun, setDeletingRun] = useState(false),
+    [reportNotice, setReportNotice] = useState(""),
+    [historyRevision, setHistoryRevision] = useState(0);
+  async function api(
+    path: string,
+    body?: unknown,
+    method = body === undefined ? "GET" : "POST",
+  ) {
     const response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method,
       headers:
-        body === undefined
+        method === "GET"
           ? {}
           : {
               "Content-Type": "application/json",
@@ -74,6 +81,40 @@ function App() {
     const value = await response.json();
     if (!response.ok) throw new Error(value.error || "Request failed");
     return value;
+  }
+  async function deleteReport() {
+    if (!report || deletingRun || isActive(report)) return;
+    const identifier = report.id;
+    if (
+      !window.confirm(
+        `Delete run ${identifier}?\n\nThis permanently removes its report and saved evidence. Export anything you want to keep first. This cannot be undone.`,
+      )
+    )
+      return;
+    setDeletingRun(true);
+    setError("");
+    setReportNotice("");
+    try {
+      await api(`/api/runs/${identifier}`, undefined, "DELETE");
+      setHistory((runs) => runs.filter((run) => run.id !== identifier));
+      setHistoryRevision((revision) => revision + 1);
+      setReport((current) => (current?.id === identifier ? null : current));
+      setBaseline((current) => (current?.id === identifier ? null : current));
+      setDetail(null);
+      if (expectedRun.current === identifier) expectedRun.current = null;
+      setStatus((current) =>
+        current.run?.id === identifier
+          ? { ...current, run: null, live: null, series: [], components: {} }
+          : current,
+      );
+      setReportNotice(
+        `Run ${identifier.slice(0, 6)} and its saved evidence were deleted.`,
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setDeletingRun(false);
+    }
   }
   useEffect(() => {
     fetch("/api/bootstrap")
@@ -123,16 +164,32 @@ function App() {
     };
   }, [boot]);
   useEffect(() => {
+    let ended = false;
     if (tab === "reports" && boot)
       api("/api/runs")
-        .then(setHistory)
-        .catch((e) => setError(String(e)));
-  }, [tab, boot, status.run?.status]);
+        .then((runs) => {
+          if (!ended) setHistory(runs);
+        })
+        .catch((e) => {
+          if (!ended) setError(String(e));
+        });
+    return () => {
+      ended = true;
+    };
+  }, [tab, boot, status.run?.status, historyRevision]);
   useEffect(() => {
+    let ended = false;
     if (report?.id && report.id === status.run?.id)
       api(`/api/runs/${report.id}`)
-        .then(setReport)
-        .catch((e) => setError(String(e)));
+        .then((run) => {
+          if (!ended) setReport(run);
+        })
+        .catch((e) => {
+          if (!ended) setError(String(e));
+        });
+    return () => {
+      ended = true;
+    };
   }, [report?.id, status.run?.status, status.run?.progress.completed]);
   useEffect(() => {
     document.getElementById("content")?.focus();
@@ -1608,8 +1665,11 @@ function App() {
               <label className="grow">
                 Run
                 <select
+                  aria-label="Run"
                   value={report?.id || ""}
+                  disabled={deletingRun}
                   onChange={async (e) => {
+                    setReportNotice("");
                     setReport(
                       e.target.value
                         ? await api(`/api/runs/${e.target.value}`)
@@ -1631,7 +1691,9 @@ function App() {
               <label className="grow">
                 Compare with
                 <select
+                  aria-label="Compare with"
                   value={baseline?.id || ""}
+                  disabled={deletingRun}
                   onChange={async (e) =>
                     setBaseline(
                       e.target.value
@@ -1651,6 +1713,7 @@ function App() {
                 </select>
               </label>
             </section>
+            {reportNotice && <p role="status">{reportNotice}</p>}
             {report ? (
               <>
                 <div className="report-heading">
@@ -1675,6 +1738,18 @@ function App() {
                           : format.toUpperCase()}
                       </a>
                     ))}
+                    <button
+                      className="secondary danger"
+                      disabled={deletingRun || isActive(report)}
+                      title={
+                        isActive(report)
+                          ? "Stop or finish this run before deleting it"
+                          : undefined
+                      }
+                      onClick={deleteReport}
+                    >
+                      {deletingRun ? "Deleting…" : "Delete run"}
+                    </button>
                   </div>
                 </div>
                 {report.error && <p className="error">{report.error}</p>}

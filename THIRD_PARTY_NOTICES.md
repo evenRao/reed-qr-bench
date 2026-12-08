@@ -1,18 +1,18 @@
 # Third-party dependency notices
 
 REED QR Bench and `reed-qr-tools` project code use the [MIT License](LICENSE).
-This does not change the licenses of third-party components. The previously
-included rxing Apache license and attribution are retained at
+Third-party components retain their own licenses. The rxing Apache license
+and attribution are retained at
 [licenses/rxing/LICENSE](licenses/rxing/LICENSE).
 
 REED QR Bench and its SDK dependency use third-party libraries under their
 respective licenses. The locked manifests record dependency versions. This
 inventory does not replace the required license texts or a transitive license audit.
 
-The SDK's October 26, 2026 inventory and its known gaps are documented in
-[LICENSE_AUDIT.md](https://github.com/evenRao/reed-qr/blob/main/LICENSE_AUDIT.md), with per-package/per-file tables under
-the plugin's `docs/licenses/`. That diagnostic inventory does not itself complete the release
-license/attribution bundle or resolve every native-binary licensing question.
+The SDK maintains a separate
+[license inventory](https://github.com/evenRao/reed-qr/blob/main/LICENSE_AUDIT.md).
+Review the inventory and the notices supplied with the installed SDK when
+preparing a release; this file does not replace a transitive license review.
 
 - rxing 0.9.3: Apache-2.0; a Rust port of ZXing with upstream ZXing notices.
 - REED QR SDK 0.1.0: MIT; native dependency notices are included in the SDK distribution.

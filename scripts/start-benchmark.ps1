@@ -1,13 +1,17 @@
-param([int]$Port = 8765, [switch]$SetupLiveKit, [switch]$UseBuiltUI)
+param([ValidateRange(1, 65535)][int]$Port = 8765, [switch]$SetupLiveKit, [switch]$UseBuiltUI)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $projectRoot
 try {
+    $listeners = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners | Where-Object { $_.Port -eq $Port -and ($_.Address.Equals([System.Net.IPAddress]::Loopback) -or $_.Address.Equals([System.Net.IPAddress]::Any) -or $_.Address.Equals([System.Net.IPAddress]::IPv6Any)) }) {
+        throw "Port $Port is already in use. Stop its owner or choose another port with -Port. Dependencies have not been changed."
+    }
     if ($SetupLiveKit) {
         & (Join-Path $PSScriptRoot 'setup-livekit-demo.ps1')
     }
-    uv sync --locked --no-dev --extra voice
+    uv sync --locked --no-dev --extra voice --link-mode copy
     if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the benchmark environment.' }
     if ($UseBuiltUI) {
         if (-not (Test-Path -LiteralPath (Join-Path $projectRoot 'web\dist\index.html'))) {

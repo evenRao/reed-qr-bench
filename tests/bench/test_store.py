@@ -97,6 +97,113 @@ def make_link(target, link):
             raise
 
 
+def saved_run(identifier="a" * 24, status="completed"):
+    return {
+        "id": identifier,
+        "created": "2026-11-27",
+        "status": status,
+        "config": {"source": "image", "suite": "smoke"},
+    }
+
+
+def test_delete_removes_only_selected_run_and_cached_exports(tmp_path):
+    store = Store(tmp_path / "runs")
+    run, other = saved_run(), saved_run("b" * 24)
+    try:
+        for item in (run, other):
+            store.save(item)
+            directory = store.directory(item["id"])
+            (directory / "inputs").mkdir()
+            (directory / "inputs/image.png").write_bytes(b"evidence")
+        exported = store.evidence_path(run["id"])
+        other_export = store.evidence_path(other["id"])
+        store.delete(run["id"])
+        assert not (store.root / run["id"]).exists()
+        assert not exported.exists()
+        assert exported not in store.exports
+        assert other_export.exists()
+        assert (store.root / other["id"] / "inputs/image.png").read_bytes() == b"evidence"
+        assert [r["id"] for r in store.list()] == [other["id"]]
+        with pytest.raises(ValueError, match="Unknown run"):
+            store.get(run["id"])
+        with pytest.raises(ValueError, match="Unknown run"):
+            store.delete(run["id"])
+        store.close()
+        store = Store(tmp_path / "runs")
+        assert [r["id"] for r in store.list()] == [other["id"]]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "cancelling", "finalizing"])
+def test_delete_rejects_active_runs(tmp_path, status):
+    store = Store(tmp_path / "runs")
+    run = saved_run(status=status)
+    try:
+        store.save(run)
+        with pytest.raises(ValueError, match="Stop or finish"):
+            store.delete(run["id"])
+        assert store.get(run["id"]) == run
+        assert (store.root / run["id"] / "report.json").exists()
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("link_location", ["run", "nested", "exports"])
+def test_delete_rejects_linked_evidence_without_touching_outside_files(tmp_path, link_location):
+    store = Store(tmp_path / "runs")
+    run = saved_run()
+    outside = tmp_path / "runs-private"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("keep me", "utf-8")
+    try:
+        if link_location == "run":
+            # A valid database record must not authorize traversing a substituted folder.
+            store.db.execute(
+                "INSERT INTO runs VALUES (?, ?, ?, ?)",
+                (run["id"], run["created"], run["status"], json.dumps(run)),
+            )
+            store.db.commit()
+            make_link(outside, store.root / run["id"])
+        else:
+            store.save(run)
+            link = (
+                store.root / run["id"] / "nested"
+                if link_location == "nested"
+                else store.root / "exports"
+            )
+            make_link(outside, link)
+        with pytest.raises(ValueError):
+            store.delete(run["id"])
+        assert secret.read_text("utf-8") == "keep me"
+        assert store.get(run["id"]) == run
+        if link_location != "run":
+            assert (store.root / run["id"] / "report.json").exists()
+    finally:
+        store.close()
+
+
+def test_delete_filesystem_failure_keeps_report_available_for_retry(tmp_path, monkeypatch):
+    store = Store(tmp_path / "runs")
+    run = saved_run()
+    try:
+        store.save(run)
+        with monkeypatch.context() as patch:
+
+            def denied(path):
+                raise PermissionError("File is open")
+
+            patch.setattr("reed_bench.store.shutil.rmtree", denied)
+            with pytest.raises(ValueError, match="close open evidence files"):
+                store.delete(run["id"])
+        assert store.get(run["id"]) == run
+        store.delete(run["id"])
+        assert not store.list()
+    finally:
+        store.close()
+
+
 @pytest.mark.parametrize("linked_directory", ["run", "exports"])
 def test_evidence_export_rejects_linked_run_and_export_directories(tmp_path, linked_directory):
     store = Store(tmp_path / "runs")

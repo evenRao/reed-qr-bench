@@ -238,10 +238,56 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  installed-wheel:
+    name: Installed Bench wheel / ${{ matrix.os }}
+    needs: package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15-intel, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.6"
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: Verify the installed command, UI, and benchmark
+        shell: pwsh
+        run: |
+          $environment = Join-Path $env:RUNNER_TEMP 'bench-wheel'
+          uv venv $environment --python 3.14
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = Join-Path $environment ($IsWindows ? 'Scripts' : 'bin')
+          $python = Join-Path $bin ($IsWindows ? 'python.exe' : 'python')
+          $launcher = Join-Path $bin ($IsWindows ? 'reed-qr-bench.exe' : 'reed-qr-bench')
+          uv pip install --python $python --require-hashes -r dist/requirements-runtime.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheels = (Get-ChildItem -LiteralPath dist -Filter '*.whl').FullName
+          uv pip install --python $python --no-deps @wheels
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $python scripts/verify-bench-wheel.py $launcher
+
   passed:
     name: CI passed
     if: ${{ always() }}
-    needs: [quality, backend, browser, audit, code-security, package]
+    needs:
+      [
+        quality,
+        backend,
+        browser,
+        audit,
+        code-security,
+        package,
+        installed-wheel,
+      ]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

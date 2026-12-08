@@ -1,0 +1,55 @@
+name: Publish Bench to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag (for example, v0.2.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/reed-qr-bench/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Download and verify the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          python3 scripts/version.py --check --tag "$RELEASE_TAG"
+          gh release download "$RELEASE_TAG" --dir dist \
+            --pattern 'reed_qr_*' --pattern 'reed-qr-bench-*-windows.zip' \
+            --pattern 'requirements-runtime.txt' --pattern '*-sbom.cdx.json' \
+            --pattern 'SHA256SUMS'
+          python3 scripts/build-release.py --verify-directory dist
+          python3 scripts/stage-pypi.py dist pypi-dist
+      - name: Publish the tools dependency
+        if: ${{ hashFiles('pypi-dist/reed-qr-tools/*') != '' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/reed-qr-tools/
+      - name: Publish Bench
+        if: ${{ hashFiles('pypi-dist/reed-qr-bench/*') != '' }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/reed-qr-bench/
