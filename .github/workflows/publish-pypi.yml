@@ -16,15 +16,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
+    name: Verify and stage release files
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment:
-      name: pypi
-      url: https://pypi.org/project/reed-qr-bench/
-    permissions:
-      contents: read
-      id-token: write
+    outputs:
+      tools: ${{ steps.stage.outputs.tools }}
+      bench: ${{ steps.stage.outputs.bench }}
     steps:
       - name: Check that the GitHub release is published
         shell: bash
@@ -41,6 +39,7 @@ jobs:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
       - name: Download and verify the GitHub release
+        id: stage
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,13 +52,65 @@ jobs:
             --pattern 'SHA256SUMS'
           python3 scripts/build-release.py --verify-directory dist
           python3 scripts/stage-pypi.py dist pypi-dist
-      - name: Publish the tools dependency
-        if: ${{ hashFiles('pypi-dist/reed-qr-tools/*') != '' }}
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+          if [ -d pypi-dist/reed-qr-tools ]; then
+            echo 'tools=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [ -d pypi-dist/reed-qr-bench ]; then
+            echo 'bench=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save the Tools distributions
+        if: ${{ steps.stage.outputs.tools == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          packages-dir: pypi-dist/reed-qr-tools/
+          name: pypi-tools
+          path: pypi-dist/reed-qr-tools/
+          if-no-files-found: error
+      - name: Save the Bench distributions
+        if: ${{ steps.stage.outputs.bench == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pypi-bench
+          path: pypi-dist/reed-qr-bench/
+          if-no-files-found: error
+
+  publish-tools:
+    name: Publish Tools to PyPI
+    needs: prepare
+    if: ${{ needs.prepare.outputs.tools == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/reed-qr-tools/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-tools
+          path: dist
+          digest-mismatch: error
+      - name: Publish Tools
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  publish-bench:
+    name: Publish Bench to PyPI
+    needs: [prepare, publish-tools]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.bench == 'true' &&
+          (needs.publish-tools.result == 'success' || needs.publish-tools.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: pypi-bench
+      url: https://pypi.org/project/reed-qr-bench/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-bench
+          path: dist
+          digest-mismatch: error
       - name: Publish Bench
-        if: ${{ hashFiles('pypi-dist/reed-qr-bench/*') != '' }}
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: pypi-dist/reed-qr-bench/

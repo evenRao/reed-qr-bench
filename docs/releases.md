@@ -96,10 +96,11 @@ publication secret is required for the configured GitHub Release destination.
 
 ## Publish to PyPI
 
-1. In GitHub, create a `pypi` environment. In PyPI, configure a [Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
-   for each project, `reed-qr-tools` and `reed-qr-bench`. Use a pending publisher
-   for a new project or add one to the existing project. Enter the GitHub owner,
-   repository name, `publish-pypi.yml` as the workflow, and `pypi` as the environment.
+1. In GitHub, create the `pypi` and `pypi-bench` environments. On PyPI, configure a [Trusted Publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+   for each package using the GitHub owner, repository name, and `publish-pypi.yml`
+   workflow. Use the `pypi` environment for `reed-qr-tools` and `pypi-bench` for
+   `reed-qr-bench`. PyPI requires distinct publisher configurations when both
+   packages are pending their first upload.
 2. Push the commit and matching `v<VERSION>` tag. Wait for **Release** to publish
    the verified GitHub release, including its macOS LiveKit downloads.
 3. In GitHub Actions, manually run **Publish Bench to PyPI** with that tag. It
