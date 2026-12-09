@@ -20,3 +20,8 @@ def state_directory(root=ROOT):
     else:
         base = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share")
     return base / "reed-qr-bench"
+
+
+def dotenv_path(root=ROOT):
+    directory = state_directory(root) if INSTALLED and root == ROOT else root
+    return directory / ".env"

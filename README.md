@@ -1,6 +1,6 @@
 # REED QR Bench
 
-Version `0.2.1`.
+Version `0.2.2`.
 
 A local QR demo and benchmark with three workspaces: **Test bench**,
 **Experiments**, and **Reports**. It evaluates the installed REED QR SDK, its
@@ -26,6 +26,11 @@ starts that server when a video workflow needs it. Run `reed-qr-bench` by itself
 for image experiments. To refresh an installed release, run
 `uv tool upgrade reed-qr-bench`. Install `"reed-qr-bench[voice]"` for the optional
 cloud voice workflow.
+
+On the first interactive `--setup-livekit` launch, Bench offers to configure
+LiveKit Cloud voice before opening the browser. It saves the credentials in
+the local `.env` file and remembers if you skip. Run
+`reed-qr-bench --configure-livekit` to set up voice later or change the keys.
 
 Bench stores installed-app reports in its per-user data directory. To use an
 explicit report directory or skip opening the browser, pass `--data-dir PATH`
