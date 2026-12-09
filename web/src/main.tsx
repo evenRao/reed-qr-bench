@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Room, LocalVideoTrack, LocalAudioTrack } from "livekit-client";
 import type { Attempt, Bootstrap, Config, Run, Status } from "./types";
+import { version } from "../package.json";
 import "./style.css";
 
 import { names, number } from "./display";
@@ -1927,7 +1928,7 @@ function App() {
       <footer>
         <span>
           REED QR Bench{" "}
-          <span className="muted">v{boot?.version || "0.2.0"}</span>
+          <span className="muted">v{boot?.version || version}</span>
         </span>
         <span>Measured evidence. Explicit limits. Reproducible inputs.</span>
       </footer>

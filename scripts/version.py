@@ -8,11 +8,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_PATTERN = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+DOCUMENTED_VERSION = re.compile(rf"^Version `({VERSION_PATTERN})`\.$", re.MULTILINE)
+VERSION_DOCUMENTS = ("README.md", "packages/reed-qr-tools/README.md", "docs/releases.md")
 
 
 def validate_version(value):
     if not re.fullmatch(VERSION_PATTERN, value):
-        raise ValueError("Use a stable semantic version such as 0.2.0")
+        raise ValueError("Use a stable semantic version in MAJOR.MINOR.PATCH form")
     return value
 
 
@@ -38,6 +40,9 @@ def check(root=ROOT, tag=None):
     for name in ("reed-qr-bench", "reed-qr-tools"):
         packages = [p for p in lock["package"] if p["name"] == name]
         values[f"uv.lock {name}"] = packages[0]["version"] if len(packages) == 1 else None
+    for relative in VERSION_DOCUMENTS:
+        versions = DOCUMENTED_VERSION.findall((root / relative).read_text("utf-8"))
+        values[relative] = versions[0] if len(versions) == 1 else None
     errors = [
         f"{name}: {value!r} != {version}" for name, value in values.items() if value != version
     ]
@@ -95,6 +100,10 @@ def set_version(value, root=ROOT):
         "utf-8",
         newline="\n",
     )
+    for relative in VERSION_DOCUMENTS:
+        path = root / relative
+        content = DOCUMENTED_VERSION.sub(f"Version `{value}`.", path.read_text("utf-8"))
+        path.write_text(content, "utf-8", newline="\n")
     (root / "VERSION").write_text(value + "\n", "utf-8", newline="\n")
     return check(root)
 

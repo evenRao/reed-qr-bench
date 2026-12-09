@@ -1,5 +1,7 @@
 # REED QR Bench
 
+Version `0.2.1`.
+
 A local QR demo and benchmark with three workspaces: **Test bench**,
 **Experiments**, and **Reports**. It evaluates the installed REED QR SDK, its
 provider-neutral tools package, and an independent OpenCV baseline over images

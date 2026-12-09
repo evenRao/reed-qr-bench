@@ -1,5 +1,7 @@
 # REED QR tools
 
+Version `0.2.1`.
+
 A provider-neutral plugin a host application embeds. It depends only on REED QR,
 uses its public APIs, and keeps provider credentials, media ownership, and scoring
 outside the plugin.

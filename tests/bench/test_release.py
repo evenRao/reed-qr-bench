@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.version import check, set_version
+from scripts.version import VERSION_DOCUMENTS, check, set_version
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,6 +25,7 @@ def release_module(monkeypatch):
 def metadata_copy(tmp_path):
     for name in (
         "VERSION",
+        *VERSION_DOCUMENTS,
         "pyproject.toml",
         "uv.lock",
         "web/package.json",
@@ -45,11 +46,13 @@ def test_version_update_keeps_internal_dependency_and_both_lockfiles_consistent(
     assert check(metadata_copy) == current
     assert set_version(updated, metadata_copy) == updated
     assert check(metadata_copy, tag=f"v{updated}") == updated
+    for relative in VERSION_DOCUMENTS:
+        assert f"Version `{updated}`." in (metadata_copy / relative).read_text("utf-8")
     with pytest.raises(ValueError, match="Release tag"):
         check(metadata_copy, tag=f"v{current}")
     before = (metadata_copy / "VERSION").read_bytes()
     with pytest.raises(ValueError, match="stable semantic version"):
-        set_version("0.2.1; unsafe", metadata_copy)
+        set_version(f"{updated}; unsafe", metadata_copy)
     assert (metadata_copy / "VERSION").read_bytes() == before
 
 
@@ -61,13 +64,22 @@ def test_version_check_rejects_metadata_drift(metadata_copy):
         check(metadata_copy)
 
 
+def test_version_check_rejects_stale_readme(metadata_copy):
+    current = check(ROOT)
+    readme = metadata_copy / "README.md"
+    readme.write_text(readme.read_text("utf-8").replace(f"Version `{current}`.", ""), "utf-8")
+    with pytest.raises(ValueError, match=r"README\.md"):
+        check(metadata_copy)
+
+
 def test_release_bundle_excludes_credentials_and_detects_tampering(tmp_path, release_module):
+    version = check(ROOT)
     root = tmp_path / "source"
     root.mkdir()
     for name in release_module.ROOT_FILES:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("0.2.0\n" if name == "VERSION" else "fixture\n", "utf-8")
+        path.write_text(f"{version}\n" if name == "VERSION" else "fixture\n", "utf-8")
     for name in (
         "web/dist/index.html",
         "reed_bench/example.py",
@@ -81,7 +93,7 @@ def test_release_bundle_excludes_credentials_and_detects_tampering(tmp_path, rel
         path.write_text("fixture\n", "utf-8")
     output = tmp_path / "output"
     output.mkdir()
-    archive = release_module.bundle(root, output, "0.2.0", [])
+    archive = release_module.bundle(root, output, version, [])
     manifest = release_module.verify(archive)
     assert ".env.example" in manifest["files"]
     assert "web/dist/index.html" in manifest["files"]
@@ -102,6 +114,7 @@ def test_release_requires_a_built_browser(tmp_path, release_module):
 
 
 def test_source_archive_omits_local_state_and_generated_files(tmp_path, release_module):
+    version = check(ROOT)
     root = tmp_path / "source"
     root.mkdir()
     for name in release_module.ROOT_FILES:
@@ -126,15 +139,15 @@ def test_source_archive_omits_local_state_and_generated_files(tmp_path, release_
         path.write_text("fixture\n", "utf-8")
     output = tmp_path / "output"
     output.mkdir()
-    first = release_module.source_bundle(root, output, "0.2.0")
+    first = release_module.source_bundle(root, output, version)
     original = first.read_bytes()
     with zipfile.ZipFile(first) as archive:
         names = set(archive.namelist())
-    prefix = "reed-qr-bench-0.2.0/"
+    prefix = f"reed-qr-bench-{version}/"
     assert {prefix + name for name in keep} <= names
     assert prefix + ".env.example" in names
     assert not {prefix + name for name in omit} & names
-    assert release_module.source_bundle(root, output, "0.2.0").read_bytes() == original
+    assert release_module.source_bundle(root, output, version).read_bytes() == original
 
 
 def test_archive_walk_rejects_linked_directories(tmp_path, release_module):

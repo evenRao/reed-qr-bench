@@ -1,5 +1,7 @@
 # Source upload and releases
 
+Version `0.2.1`.
+
 ## Prepare source for upload
 
 Create an archive from the explicit project-file allowlist:
@@ -45,11 +47,12 @@ runtime and data; do not overwrite reports created by a newer version.
 
 ## Versioning
 
-`VERSION` is authoritative for the app and tools package. Update the manifests and
-lockfile metadata together:
+`VERSION` is authoritative for the app and tools package. To prepare a release,
+replace `MAJOR.MINOR.PATCH` with the new version. The command updates the
+manifests, lockfile metadata, and documented version together.
 
 ```powershell
-python scripts/version.py --set 0.2.1
+python scripts/version.py --set MAJOR.MINOR.PATCH
 uv lock --check
 python scripts/version.py --check
 ```
