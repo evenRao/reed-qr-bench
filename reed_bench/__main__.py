@@ -10,6 +10,7 @@ from threading import Thread
 from aiohttp import web
 
 from . import ROOT, __version__
+from .livekit_config import configure_livekit
 from .livekit_install import install_livekit
 from .replay import read_evidence
 from .server import SUPERVISOR, create_app
@@ -21,7 +22,9 @@ def main(*, open_browser=False):
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true", help="Print the local URL only")
     parser.add_argument(
-        "--setup-livekit", action="store_true", help="Prepare the pinned local LiveKit server"
+        "--setup-livekit",
+        action="store_true",
+        help="Prepare local LiveKit and offer Cloud voice setup in a terminal",
     )
     parser.add_argument(
         "--data-dir",
@@ -29,6 +32,11 @@ def main(*, open_browser=False):
         help="Separate evidence directory for another host or headless verification",
     )
     operation = parser.add_mutually_exclusive_group()
+    operation.add_argument(
+        "--configure-livekit",
+        action="store_true",
+        help="Set LiveKit Cloud voice credentials and exit",
+    )
     operation.add_argument(
         "--run", type=Path, help="Execute a JSON protocol file or a bundled protocol name"
     )
@@ -43,12 +51,29 @@ def main(*, open_browser=False):
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
+    interactive = sys.stdin.isatty() and sys.stderr.isatty()
+    if args.configure_livekit and not interactive:
+        parser.error("--configure-livekit requires an interactive terminal")
     try:
-        executable = install_livekit() if args.setup_livekit else None
+        executable = (
+            install_livekit() if args.setup_livekit and not args.configure_livekit else None
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f"LiveKit setup failed: {error}\n")
     if executable:
         print(f"Local LiveKit server ready: {executable}", file=sys.stderr, flush=True)
+    first_run_setup = (
+        executable and interactive and not (args.run or args.replay or args.no_browser)
+    )
+    if args.configure_livekit or first_run_setup:
+        try:
+            configure_livekit(first_run=not args.configure_livekit)
+        except (EOFError, KeyboardInterrupt):
+            parser.exit(1, "LiveKit Cloud setup cancelled.\n")
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"LiveKit Cloud setup failed: {error}\n")
+        if args.configure_livekit:
+            return
     if args.run or args.replay:
 
         async def headless():

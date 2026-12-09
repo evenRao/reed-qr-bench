@@ -6,11 +6,11 @@ import os
 import secrets
 import sys
 from datetime import timedelta
-from urllib.parse import urlsplit
 
 from livekit import api
 
 from . import state_directory
+from .livekit_config import cloud_url
 
 
 class VoiceHost:
@@ -31,10 +31,7 @@ class VoiceHost:
             raise ValueError(
                 "Voice needs LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET in .env"
             )
-        url = os.environ["LIVEKIT_URL"].strip()
-        parsed = urlsplit(url)
-        if parsed.scheme != "wss" or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError("Voice requires a valid wss:// LiveKit Cloud URL")
+        url = cloud_url(os.environ["LIVEKIT_URL"])
         name = "reed-bench-" + secrets.token_hex(6)
         self.client = api.LiveKitAPI(
             url, os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"]

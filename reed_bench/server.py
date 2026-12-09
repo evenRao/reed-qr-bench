@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 from dotenv import load_dotenv
 
-from . import INSTALLED, ROOT, __version__, state_directory
+from . import ROOT, __version__, dotenv_path, state_directory
 from .adapters import provider_metadata, providers
 from .config import AI_MODES, MODES, SUITES
 from .corpus import read_corpus
@@ -26,7 +26,7 @@ SUPERVISOR = web.AppKey("supervisor", Supervisor)
 def create_app(root=ROOT, data_dir=None, *, livekit_executable=None):
     root = Path(root)
     state = state_directory(root)
-    load_dotenv((state if INSTALLED and root == ROOT else root) / ".env", override=False)
+    load_dotenv(dotenv_path(root), override=False)
     store = Store(data_dir or state / "runs")
     store.recover()
     resources = Resources()

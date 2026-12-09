@@ -1,6 +1,6 @@
 """Public provider-neutral integration, independent of the benchmark application."""
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 from .tools import EncodedQR, QRTools, detection_status, serialize_detection
 

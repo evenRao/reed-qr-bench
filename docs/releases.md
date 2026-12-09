@@ -1,6 +1,6 @@
 # Source upload and releases
 
-Version `0.2.1`.
+Version `0.2.2`.
 
 ## Prepare source for upload
 
